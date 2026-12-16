@@ -105,14 +105,22 @@ make configure
 ## 🛠️ Management Commands
 
 ```bash
-make status     # Check Pi CPU temp, power throttling, /mnt/media space, Tailscale & containers
-make logs       # Stream live container logs
-make restart    # Restart all containers
-make down       # Stop stack (preserves config & external drive data)
-make fix-wifi   # Disable Wi-Fi power-save and renew IPv4 DHCP lease
-make shutdown   # Safely power off the Pi before unplugging power & external drive
-make test       # Run backend + frontend automated test suites locally
+make status           # Check Pi CPU temp, power throttling, /mnt/media space, Tailscale & containers
+make report           # Run the full host-level health & diagnostics report (dry-run) on the Pi
+make setup-monitoring # Install daily 8 AM email digest + 15-min failure/recovery watchdog timers
+make test-alerts      # Send a test report to all configured channels (Email, ntfy.sh, Discord, Healthchecks)
+make logs             # Stream live container logs
+make restart          # Restart all containers
+make down             # Stop stack (preserves config & external drive data)
+make fix-wifi         # Disable Wi-Fi power-save and renew IPv4 DHCP lease
+make shutdown         # Safely power off the Pi before unplugging power & external drive
+make test             # Run backend + frontend automated test suites locally
 ```
+
+### Automated Health Reporting & Alerts (Outside Docker)
+`scripts/health-report.py` runs directly on the Pi host via `systemd` timers (~0 MB idle RAM) so alerts still fire even if Docker or `pi-plex-web` crashes:
+- **Checks:** Pi temp/RAM/power throttling, Wi-Fi IPv4 lease + hardening + DNS, Tailscale online status, `/mnt/media` mount & free space, all Docker containers & restart loops, Jellyfin + `pi-plex-web` + TMDB trending, and Radarr/Sonarr/Prowlarr `/health` warnings + stalled downloads + unmonitored tracked series.
+- **Setup:** Fill in your notification variables in `~/pi-plex/.env` (`SMTP_*` for Gmail daily digests, `NTFY_URL` / `DISCORD_WEBHOOK_URL` for instant push alerts, and optional `HEALTHCHECKS_PING_URL` as a dead-man's switch if the Pi goes completely offline), then run `make setup-monitoring` and `make test-alerts`.
 
 *(Note: After safely shutting down with `make shutdown`, plug the external drive into the Pi first, then power—`/mnt/media`, Tailscale, and all containers auto-start on boot with zero manual steps.)*
 

@@ -2,7 +2,7 @@ PI_HOST ?= raspberrypi.local
 PI_USER ?= nikhil
 REMOTE_DIR ?= /home/$(PI_USER)/pi-plex
 
-.PHONY: help dev test build typecheck ssh sync bootstrap setup-drive deploy configure status logs restart down shutdown fix-wifi
+.PHONY: help dev test build typecheck ssh sync bootstrap setup-drive deploy configure status report test-alerts setup-monitoring logs restart down shutdown fix-wifi
 
 help:
 	@echo "🎬 pi-plex — Raspberry Pi 4 Plex Server & Media Manager"
@@ -21,6 +21,9 @@ help:
 	@echo "  make deploy       - Build & start all Docker containers on the Pi"
 	@echo "  make configure    - Auto-extract *arr API keys into .env and register root folders"
 	@echo "  make status       - Show Pi thermals, drive usage, throttling & container health"
+	@echo "  make report       - Run full host-level health report (dry-run) on the Pi"
+	@echo "  make test-alerts  - Send a test health alert to configured Email / ntfy / Discord"
+	@echo "  make setup-monitoring - Install 15-min watchdog & daily 8 AM digest systemd timers"
 	@echo "  make logs         - Stream live container logs from the Pi"
 	@echo "  make restart      - Restart all pi-plex containers on the Pi"
 	@echo "  make down         - Stop pi-plex containers (keeps config & media intact)"
@@ -47,6 +50,7 @@ sync:
 	rsync -avz \
 		--exclude '.git' \
 		--exclude 'node_modules' \
+		--exclude '__pycache__' \
 		--exclude 'dist' \
 		--exclude 'config' \
 		--exclude '.env' \
@@ -70,6 +74,16 @@ configure: sync
 
 status:
 	@ssh $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && ./scripts/healthcheck.sh"
+
+report: sync
+	@ssh $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && python3 ./scripts/health-report.py --mode dry-run"
+
+test-alerts: sync
+	@ssh $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && python3 ./scripts/health-report.py --test-notify"
+
+setup-monitoring: sync
+	@echo "🩺 Installing host-level health monitoring timers on $(PI_HOST)..."
+	ssh -t $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && chmod +x scripts/*.sh scripts/*.py && ./scripts/setup-monitoring.sh"
 
 logs:
 	@ssh $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && docker compose logs -f --tail=100"

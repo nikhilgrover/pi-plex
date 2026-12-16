@@ -5,11 +5,13 @@
 # Local container state & configs
 config/
 
-# Node & build artifacts
+# Node & Python build artifacts
 node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+__pycache__/
+*.pyc
 
 # OS & editor junk
 .DS_Store
