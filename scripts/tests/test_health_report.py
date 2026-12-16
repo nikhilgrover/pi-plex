@@ -118,6 +118,35 @@ class TestHealthReport(unittest.TestCase):
             # Duplicate downloadId should only appear once
             self.assertEqual(joined.count("Sample.S01"), 1)
 
+    def test_discord_digest_channel_routing(self):
+        called_urls: list[str] = []
+
+        class FakeResp:
+            status = 204
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+
+        def fake_urlopen(req, timeout=10):
+            called_urls.append(req.full_url)
+            return FakeResp()
+
+        env = {
+            "DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/alerts",
+            "DISCORD_DIGEST_WEBHOOK_URL": "https://discord.com/api/webhooks/digest",
+        }
+        with patch.object(hr.urllib.request, "urlopen", side_effect=fake_urlopen):
+            ok1, _ = hr.send_discord(env, "Alert", "body", "DISCORD_WEBHOOK_URL")
+            ok2, _ = hr.send_discord(env, "Digest", "body", "DISCORD_DIGEST_WEBHOOK_URL")
+            self.assertTrue(ok1)
+            self.assertTrue(ok2)
+            self.assertEqual(
+                called_urls,
+                [
+                    "https://discord.com/api/webhooks/alerts",
+                    "https://discord.com/api/webhooks/digest",
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

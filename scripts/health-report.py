@@ -668,10 +668,17 @@ def send_ntfy(
         return False, f"ntfy error: {e}"
 
 
-def send_discord(env: dict[str, str], title: str, body: str) -> tuple[bool, str]:
-    webhook = env.get("DISCORD_WEBHOOK_URL", "").strip()
+def send_discord(
+    env: dict[str, str],
+    title: str,
+    body: str,
+    webhook_key: str = "DISCORD_WEBHOOK_URL",
+) -> tuple[bool, str]:
+    webhook = env.get(webhook_key, "").strip()
+    if not webhook and webhook_key != "DISCORD_WEBHOOK_URL":
+        webhook = env.get("DISCORD_WEBHOOK_URL", "").strip()
     if not webhook:
-        return False, "DISCORD_WEBHOOK_URL not configured"
+        return False, f"{webhook_key} not configured"
 
     content = f"**{title}**\n```\n{body[:1850]}\n```"
     payload = json.dumps({"content": content}).encode("utf-8")
@@ -815,12 +822,22 @@ def main(argv: list[str] | None = None) -> int:
         title = f"[TEST] pi-plex Health Report ({overall.upper()})"
         text = format_plain_text(title, checks, host, ts)
         html_body = format_html(title, checks, host, ts)
-        for label, result in [
+        channels = [
             ("Email", send_email(env, title, text, html_body)),
             ("ntfy", send_ntfy(env, title, text, priority="default", tags="white_check_mark")),
-            ("Discord", send_discord(env, title, text)),
-            ("Healthchecks", ping_healthchecks(env, overall == "fail", text)),
-        ]:
+            ("Discord (Alerts)", send_discord(env, title, text, "DISCORD_WEBHOOK_URL")),
+        ]
+        if env.get("DISCORD_DIGEST_WEBHOOK_URL", "").strip():
+            channels.append(
+                (
+                    "Discord (Digest)",
+                    send_discord(env, title, text, "DISCORD_DIGEST_WEBHOOK_URL"),
+                )
+            )
+        channels.append(
+            ("Healthchecks", ping_healthchecks(env, overall == "fail", text))
+        )
+        for label, result in channels:
             ok, msg = result
             print(f"{'✅' if ok else '⏭️ '} {label}: {msg}")
         return 0
@@ -833,8 +850,11 @@ def main(argv: list[str] | None = None) -> int:
 
         ok_mail, msg_mail = send_email(env, title, text, html_body)
         print(f"Email: {msg_mail}")
-        # Also send digest to ntfy/Discord only if email isn't configured or if overall != ok
-        if not ok_mail or overall != "ok":
+        # Always send to dedicated Discord digest channel if configured; otherwise fallback when email isn't configured
+        if env.get("DISCORD_DIGEST_WEBHOOK_URL", "").strip():
+            _, msg_disc = send_discord(env, title, text, "DISCORD_DIGEST_WEBHOOK_URL")
+            print(f"Discord digest: {msg_disc}")
+        elif not ok_mail or overall != "ok":
             _, msg_ntfy = send_ntfy(
                 env,
                 title,
@@ -842,7 +862,7 @@ def main(argv: list[str] | None = None) -> int:
                 priority="high" if overall == "fail" else "default",
                 tags="warning" if overall != "ok" else "white_check_mark",
             )
-            _, msg_disc = send_discord(env, title, text)
+            _, msg_disc = send_discord(env, title, text, "DISCORD_WEBHOOK_URL")
             print(f"Push fallback: {msg_ntfy} | {msg_disc}")
         ping_healthchecks(env, overall == "fail", text)
         return 0
