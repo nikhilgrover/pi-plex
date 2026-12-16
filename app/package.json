@@ -1,0 +1,20 @@
+{
+  "name": "pi-plex-app",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev --workspace=@pi-plex/server\" \"npm run dev --workspace=@pi-plex/web\"",
+    "build": "npm run build --workspace=@pi-plex/shared && npm run build --workspace=@pi-plex/web && npm run build --workspace=@pi-plex/server",
+    "typecheck": "npm run typecheck --workspace=@pi-plex/shared && npm run typecheck --workspace=@pi-plex/server && npm run typecheck --workspace=@pi-plex/web",
+    "test": "npm test --workspace=@pi-plex/server && npm test --workspace=@pi-plex/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

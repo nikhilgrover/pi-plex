@@ -1,0 +1,16 @@
+# Environment & secrets
+.env
+.env.local
+
+# Local container state & configs
+config/
+
+# Node & build artifacts
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# OS & editor junk
+.DS_Store
+*.log

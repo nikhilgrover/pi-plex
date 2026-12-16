@@ -1,0 +1,133 @@
+import type {
+  BulkDeleteResult,
+  DeleteResult,
+  DownloadRequest,
+  MediaItem,
+  MediaType,
+  QueueItem,
+  StorageInfo,
+  SystemStatus,
+  TrendingResponse,
+} from '@pi-plex/shared';
+
+export type LibrarySort = 'size_desc' | 'recent' | 'title';
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+    ...init,
+  });
+
+  const text = await res.text();
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = undefined;
+  }
+
+  if (!res.ok) {
+    const message =
+      typeof data === 'object' && data !== null && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `Request failed (${res.status})`;
+    throw new ApiError(res.status, message);
+  }
+
+  return data as T;
+}
+
+export const api = {
+  getSession(): Promise<{ passcodeEnabled: boolean; authenticated: boolean }> {
+    return apiFetch('/api/auth/session');
+  },
+
+  login(passcode: string): Promise<{ authenticated: boolean }> {
+    return apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+  },
+
+  logout(): Promise<{ authenticated: boolean }> {
+    return apiFetch('/api/auth/logout', { method: 'POST' });
+  },
+
+  getStorage(): Promise<StorageInfo> {
+    return apiFetch('/api/storage');
+  },
+
+  getStatus(): Promise<SystemStatus> {
+    return apiFetch('/api/status');
+  },
+
+  getTrending(): Promise<TrendingResponse> {
+    return apiFetch('/api/discover/trending');
+  },
+
+  search(query: string, type: MediaType | 'all'): Promise<{ results: MediaItem[] }> {
+    const params = new URLSearchParams({ q: query, type });
+    return apiFetch(`/api/discover/search?${params.toString()}`);
+  },
+
+  getLibrary(
+    type: MediaType | 'all',
+    sort: LibrarySort
+  ): Promise<{ items: MediaItem[] }> {
+    const params = new URLSearchParams({ type, sort });
+    return apiFetch(`/api/library?${params.toString()}`);
+  },
+
+  requestDownload(payload: DownloadRequest): Promise<{ item: MediaItem }> {
+    return apiFetch('/api/library/download', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult> {
+    return apiFetch(`/api/library/${type}/${libraryId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  deleteSeason(seriesId: number, seasonNumber: number): Promise<DeleteResult> {
+    return apiFetch(`/api/library/tv/${seriesId}/seasons/${seasonNumber}`, {
+      method: 'DELETE',
+    });
+  },
+
+  bulkDelete(
+    items: Array<{ type: MediaType; id: number }>
+  ): Promise<BulkDeleteResult> {
+    return apiFetch('/api/library/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  getQueue(): Promise<{ items: QueueItem[] }> {
+    return apiFetch('/api/queue');
+  },
+
+  cancelQueueItem(
+    source: 'radarr' | 'sonarr',
+    id: number
+  ): Promise<{ cancelled: boolean }> {
+    return apiFetch(`/api/queue/${source}/${id}`, { method: 'DELETE' });
+  },
+};
