@@ -8,7 +8,18 @@ echo "=========================================="
 echo "🩺 Installing pi-plex Host Health Timers"
 echo "=========================================="
 
-chmod +x "$REPO_DIR/scripts/health-report.py"
+chmod +x "$REPO_DIR/scripts/health-report.py" "$REPO_DIR/scripts/wifi-watchdog.sh"
+
+# 0. Enable bounded persistent journald logs (50 MB cap, 14-day retention) so `journalctl -b -1` survives reboots
+echo "📝 Enabling bounded persistent journald logs (50 MB max)..."
+sudo mkdir -p /etc/systemd/journald.conf.d /var/log/journal
+sudo tee /etc/systemd/journald.conf.d/99-pi-plex-persistent.conf >/dev/null <<'EOF'
+[Journal]
+Storage=persistent
+SystemMaxUse=50M
+MaxRetentionSec=14day
+EOF
+sudo systemctl restart systemd-journald
 
 # 1. 15-minute failure/recovery watchdog service & timer
 sudo tee /etc/systemd/system/piplex-health-check.service >/dev/null <<EOF
@@ -64,12 +75,38 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+# 3. 5-minute self-healing Wi-Fi watchdog (soft nmcli reset -> rate-limited graceful reboot)
+sudo tee /etc/systemd/system/piplex-wifi-watchdog.service >/dev/null <<EOF
+[Unit]
+Description=pi-plex Self-Healing Wi-Fi Watchdog
+After=network.target NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=${REPO_DIR}/scripts/wifi-watchdog.sh
+EOF
+
+sudo tee /etc/systemd/system/piplex-wifi-watchdog.timer >/dev/null <<'EOF'
+[Unit]
+Description=Run pi-plex Wi-Fi Watchdog every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 sudo systemctl daemon-reload
-sudo systemctl enable --now piplex-health-check.timer piplex-health-digest.timer
+sudo systemctl enable --now \
+  piplex-health-check.timer \
+  piplex-health-digest.timer \
+  piplex-wifi-watchdog.timer
 
 echo ""
 echo "✅ Systemd timers installed and active:"
-systemctl list-timers --all | grep piplex-health || true
+systemctl list-timers --all | grep piplex- || true
 echo ""
 echo "💡 Next: configure SMTP / NTFY_URL / DISCORD_WEBHOOK_URL / HEALTHCHECKS_PING_URL in .env,"
 echo "   then run 'make test-alerts' to verify delivery!"
