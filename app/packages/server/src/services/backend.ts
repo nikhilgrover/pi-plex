@@ -1,6 +1,9 @@
 import type {
   BulkDeleteResult,
+  CategorySort,
   DeleteResult,
+  DiscoverBrowseResponse,
+  DiscoverCategoryResponse,
   DownloadRequest,
   MediaItem,
   MediaType,
@@ -15,6 +18,14 @@ export type LibrarySort = 'size_desc' | 'recent' | 'title';
 export interface MediaBackend {
   search(query: string, type: MediaType | 'all'): Promise<MediaItem[]>;
   getTrending(): Promise<TrendingResponse>;
+  getBrowse(type: MediaType | 'all'): Promise<DiscoverBrowseResponse>;
+  getCategory(
+    categoryId: string,
+    mediaType: MediaType,
+    sort: CategorySort,
+    page: number
+  ): Promise<DiscoverCategoryResponse>;
+  resolveTvDetails(tmdbId: number, title?: string): Promise<MediaItem>;
   getLibrary(type: MediaType | 'all', sort: LibrarySort): Promise<MediaItem[]>;
   requestDownload(request: DownloadRequest): Promise<MediaItem>;
   deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult>;

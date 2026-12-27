@@ -1,6 +1,10 @@
 import type {
   BulkDeleteResult,
+  CategorySort,
   DeleteResult,
+  DiscoverBrowseResponse,
+  DiscoverCategoryResponse,
+  DiscoverShelf,
   DownloadRequest,
   MediaItem,
   MediaType,
@@ -12,6 +16,7 @@ import type {
 } from '@pi-plex/shared';
 import type { AppConfig } from '../config.js';
 import { HttpError } from '../clients/http.js';
+import { DISCOVER_GENRES } from '../clients/tmdb.js';
 import type { LibrarySort, MediaBackend } from './backend.js';
 
 const GB = 1024 * 1024 * 1024;
@@ -390,6 +395,110 @@ export class MockMediaBackend implements MediaBackend {
       this.catalogToMediaItem(c)
     );
     return { enabled: true, movies, tv };
+  }
+
+  async getBrowse(type: MediaType | 'all'): Promise<DiscoverBrowseResponse> {
+    const movies = INITIAL_CATALOG.filter((c) => c.type === 'movie').map((c) =>
+      this.catalogToMediaItem(c)
+    );
+    const tv = INITIAL_CATALOG.filter((c) => c.type === 'tv').map((c) =>
+      this.catalogToMediaItem(c)
+    );
+
+    const shelves: DiscoverShelf[] = [];
+    if (type === 'all' || type === 'movie') {
+      shelves.push(
+        {
+          id: 'trending-movies',
+          categoryId: 'trending',
+          title: 'Trending Movies',
+          mediaType: 'movie',
+          items: movies,
+        },
+        {
+          id: 'top-movies',
+          categoryId: 'top_rated',
+          title: 'Top Rated Movies',
+          mediaType: 'movie',
+          items: [...movies].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)),
+        }
+      );
+    }
+    if (type === 'all' || type === 'tv') {
+      shelves.push(
+        {
+          id: 'trending-tv',
+          categoryId: 'trending',
+          title: 'Trending TV Shows',
+          mediaType: 'tv',
+          items: tv,
+        },
+        {
+          id: 'top-tv',
+          categoryId: 'top_rated',
+          title: 'Top Rated TV Shows',
+          mediaType: 'tv',
+          items: [...tv].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)),
+        }
+      );
+    }
+
+    return { enabled: true, genres: DISCOVER_GENRES, shelves };
+  }
+
+  async getCategory(
+    categoryId: string,
+    mediaType: MediaType,
+    sort: CategorySort,
+    page: number
+  ): Promise<DiscoverCategoryResponse> {
+    const genre = DISCOVER_GENRES.find((g) => g.id === categoryId);
+    let items = INITIAL_CATALOG.filter((c) => c.type === mediaType).map((c) =>
+      this.catalogToMediaItem(c)
+    );
+
+    if (genre) {
+      const keyword = genre.name.toLowerCase().split(' ')[0]!;
+      const filtered = items.filter((i) =>
+        i.genres.some((g) => g.toLowerCase().includes(keyword))
+      );
+      if (filtered.length > 0) items = filtered;
+    }
+
+    if (sort === 'rating') {
+      items.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    } else if (sort === 'newest') {
+      items.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+    }
+
+    const title = genre
+      ? `${genre.name} ${mediaType === 'movie' ? 'Movies' : 'TV Shows'}`
+      : `${categoryId.replace('_', ' ')} ${mediaType === 'movie' ? 'Movies' : 'TV Shows'}`;
+
+    return {
+      enabled: true,
+      categoryId,
+      title,
+      mediaType,
+      page,
+      totalPages: 1,
+      items,
+    };
+  }
+
+  async resolveTvDetails(tmdbId: number, title?: string): Promise<MediaItem> {
+    const match =
+      INITIAL_CATALOG.find((c) => c.type === 'tv' && c.externalId === tmdbId) ??
+      (title
+        ? INITIAL_CATALOG.find(
+            (c) =>
+              c.type === 'tv' && c.title.toLowerCase() === title.toLowerCase()
+          )
+        : undefined);
+    if (!match) {
+      throw new HttpError(404, `Mock TV show ${tmdbId} not found`);
+    }
+    return this.catalogToMediaItem(match);
   }
 
   async getLibrary(

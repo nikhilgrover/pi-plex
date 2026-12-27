@@ -196,6 +196,37 @@ describe('pi-plex API (Mock Mode)', () => {
     expect(cancelRes.json()).toEqual({ cancelled: true });
   });
 
+  it('returns multi-shelf browse catalog, genre category pages, and TV details', async () => {
+    const browseRes = await app.inject({
+      method: 'GET',
+      url: '/api/discover/browse?type=all',
+    });
+    expect(browseRes.statusCode).toBe(200);
+    const browse = browseRes.json();
+    expect(browse.enabled).toBe(true);
+    expect(browse.genres.length).toBeGreaterThanOrEqual(8);
+    expect(browse.shelves.length).toBeGreaterThanOrEqual(4);
+
+    const catRes = await app.inject({
+      method: 'GET',
+      url: '/api/discover/category/scifi?type=movie&sort=rating&page=1',
+    });
+    expect(catRes.statusCode).toBe(200);
+    const cat = catRes.json();
+    expect(cat.enabled).toBe(true);
+    expect(cat.mediaType).toBe('movie');
+    expect(cat.items.length).toBeGreaterThan(0);
+
+    const tvDetailsRes = await app.inject({
+      method: 'GET',
+      url: '/api/discover/tv/371980/details?title=Severance',
+    });
+    expect(tvDetailsRes.statusCode).toBe(200);
+    const tvItem = tvDetailsRes.json().item;
+    expect(tvItem.title).toBe('Severance');
+    expect(tvItem.seasons.length).toBeGreaterThan(0);
+  });
+
   it('rejects invalid download requests with 400', async () => {
     const res = await app.inject({
       method: 'POST',

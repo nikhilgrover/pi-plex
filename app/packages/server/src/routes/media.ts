@@ -13,6 +13,28 @@ const SearchQuerySchema = z.object({
   type: z.enum(['all', 'movie', 'tv']).default('all'),
 });
 
+const BrowseQuerySchema = z.object({
+  type: z.enum(['all', 'movie', 'tv']).default('all'),
+});
+
+const CategoryParamsSchema = z.object({
+  categoryId: z.string().min(1).max(40),
+});
+
+const CategoryQuerySchema = z.object({
+  type: MediaTypeSchema.default('movie'),
+  sort: z.enum(['popular', 'rating', 'newest']).default('popular'),
+  page: z.coerce.number().int().min(1).max(20).default(1),
+});
+
+const TvDetailsParamsSchema = z.object({
+  tmdbId: z.coerce.number().int().positive(),
+});
+
+const TvDetailsQuerySchema = z.object({
+  title: z.string().optional(),
+});
+
 const LibraryQuerySchema = z.object({
   type: z.enum(['all', 'movie', 'tv']).default('all'),
   sort: z.enum(['size_desc', 'recent', 'title']).default('size_desc'),
@@ -47,6 +69,29 @@ export async function registerMediaRoutes(
 
   app.get('/api/discover/trending', async () => {
     return backend.getTrending();
+  });
+
+  app.get('/api/discover/browse', async (request) => {
+    const query = BrowseQuerySchema.parse(request.query);
+    return backend.getBrowse(query.type);
+  });
+
+  app.get('/api/discover/category/:categoryId', async (request) => {
+    const params = CategoryParamsSchema.parse(request.params);
+    const query = CategoryQuerySchema.parse(request.query);
+    return backend.getCategory(
+      params.categoryId,
+      query.type,
+      query.sort,
+      query.page
+    );
+  });
+
+  app.get('/api/discover/tv/:tmdbId/details', async (request) => {
+    const params = TvDetailsParamsSchema.parse(request.params);
+    const query = TvDetailsQuerySchema.parse(request.query);
+    const item = await backend.resolveTvDetails(params.tmdbId, query.title);
+    return { item };
   });
 
   app.get('/api/library', async (request) => {

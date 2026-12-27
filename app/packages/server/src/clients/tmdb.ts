@@ -1,3 +1,4 @@
+import type { CategorySort, DiscoverGenre, MediaType } from '@pi-plex/shared';
 import { fetchJson, HttpError } from './http.js';
 
 export interface TmdbTrendingItem {
@@ -10,10 +11,39 @@ export interface TmdbTrendingItem {
   release_date?: string;
   first_air_date?: string;
   vote_average?: number;
+  genre_ids?: number[];
 }
+
+export interface TmdbPagedResult {
+  page: number;
+  totalPages: number;
+  results: TmdbTrendingItem[];
+}
+
+/** Curated cross-media genre mapping matching official TMDB movie & TV genre IDs */
+export const DISCOVER_GENRES: DiscoverGenre[] = [
+  { id: 'action', name: 'Action & Adventure', movieGenreId: 28, tvGenreId: 10759 },
+  { id: 'comedy', name: 'Comedy', movieGenreId: 35, tvGenreId: 35 },
+  { id: 'scifi', name: 'Sci-Fi & Fantasy', movieGenreId: 878, tvGenreId: 10765 },
+  { id: 'drama', name: 'Drama', movieGenreId: 18, tvGenreId: 18 },
+  { id: 'thriller', name: 'Thriller & Mystery', movieGenreId: 53, tvGenreId: 9648 },
+  { id: 'crime', name: 'Crime', movieGenreId: 80, tvGenreId: 80 },
+  { id: 'animation', name: 'Animation', movieGenreId: 16, tvGenreId: 16 },
+  { id: 'horror', name: 'Horror', movieGenreId: 27 },
+  { id: 'family', name: 'Family', movieGenreId: 10751, tvGenreId: 10751 },
+  { id: 'documentary', name: 'Documentary', movieGenreId: 99, tvGenreId: 99 },
+  { id: 'romance', name: 'Romance', movieGenreId: 10749 },
+];
+
+const LIST_CACHE_TTL_MS = 15 * 60 * 1000;
 
 export class TmdbClient {
   private readonly tvdbIdCache = new Map<number, number>();
+  private readonly listCache = new Map<
+    string,
+    { expiresAt: number; data: TmdbPagedResult }
+  >();
+  private readonly inflight = new Map<string, Promise<TmdbPagedResult>>();
 
   constructor(private readonly apiKey: string) {}
 
@@ -55,20 +85,113 @@ export class TmdbClient {
     throw lastErr;
   }
 
-  async getTrendingMovies(): Promise<TmdbTrendingItem[]> {
-    if (!this.isConfigured) return [];
-    const data = await this.request<{ results?: TmdbTrendingItem[] }>(
-      '/trending/movie/week?language=en-US'
-    );
-    return data.results ?? [];
+  private async cachedPagedRequest(path: string): Promise<TmdbPagedResult> {
+    if (!this.isConfigured) {
+      return { page: 1, totalPages: 1, results: [] };
+    }
+
+    const now = Date.now();
+    const cached = this.listCache.get(path);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
+    const existing = this.inflight.get(path);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const raw = await this.request<{
+        page?: number;
+        total_pages?: number;
+        results?: TmdbTrendingItem[];
+      }>(path);
+      const result: TmdbPagedResult = {
+        page: raw.page ?? 1,
+        totalPages: Math.min(raw.total_pages ?? 1, 20),
+        results: raw.results ?? [],
+      };
+      if (result.results.length > 0) {
+        this.listCache.set(path, {
+          expiresAt: Date.now() + LIST_CACHE_TTL_MS,
+          data: result,
+        });
+      }
+      return result;
+    })().finally(() => {
+      this.inflight.delete(path);
+    });
+
+    this.inflight.set(path, promise);
+    return promise;
   }
 
-  async getTrendingTv(): Promise<TmdbTrendingItem[]> {
-    if (!this.isConfigured) return [];
-    const data = await this.request<{ results?: TmdbTrendingItem[] }>(
-      '/trending/tv/week?language=en-US'
+  async getTrendingMovies(page = 1): Promise<TmdbTrendingItem[]> {
+    const res = await this.cachedPagedRequest(
+      `/trending/movie/week?language=en-US&page=${page}`
     );
-    return data.results ?? [];
+    return res.results;
+  }
+
+  async getTrendingTv(page = 1): Promise<TmdbTrendingItem[]> {
+    const res = await this.cachedPagedRequest(
+      `/trending/tv/week?language=en-US&page=${page}`
+    );
+    return res.results;
+  }
+
+  async getCollection(
+    mediaType: MediaType,
+    collection: 'trending' | 'popular' | 'top_rated' | 'new_releases',
+    page = 1
+  ): Promise<TmdbPagedResult> {
+    if (collection === 'trending') {
+      return this.cachedPagedRequest(
+        `/trending/${mediaType}/week?language=en-US&page=${page}`
+      );
+    }
+    if (collection === 'popular') {
+      return this.cachedPagedRequest(
+        `/${mediaType}/popular?language=en-US&page=${page}`
+      );
+    }
+    if (collection === 'top_rated') {
+      return this.cachedPagedRequest(
+        `/${mediaType}/top_rated?language=en-US&page=${page}`
+      );
+    }
+    // new_releases: now_playing for movies, on_the_air for TV
+    const endpoint =
+      mediaType === 'movie' ? '/movie/now_playing' : '/tv/on_the_air';
+    return this.cachedPagedRequest(`${endpoint}?language=en-US&page=${page}`);
+  }
+
+  async discoverByGenre(
+    mediaType: MediaType,
+    genreId: number,
+    sort: CategorySort = 'popular',
+    page = 1
+  ): Promise<TmdbPagedResult> {
+    const sortBy =
+      sort === 'rating'
+        ? 'vote_average.desc'
+        : sort === 'newest'
+          ? mediaType === 'movie'
+            ? 'primary_release_date.desc'
+            : 'first_air_date.desc'
+          : 'popularity.desc';
+
+    const minVotes = sort === 'rating' ? 250 : sort === 'newest' ? 20 : 50;
+    const today = new Date().toISOString().slice(0, 10);
+    const dateCap =
+      sort === 'newest'
+        ? mediaType === 'movie'
+          ? `&primary_release_date.lte=${today}`
+          : `&first_air_date.lte=${today}`
+        : '';
+
+    return this.cachedPagedRequest(
+      `/discover/${mediaType}?language=en-US&include_adult=false&with_genres=${genreId}&sort_by=${sortBy}&vote_count.gte=${minVotes}${dateCap}&page=${page}`
+    );
   }
 
   async getTvExternalTvdbId(tmdbId: number): Promise<number | undefined> {

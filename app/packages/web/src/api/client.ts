@@ -1,6 +1,9 @@
 import type {
   BulkDeleteResult,
+  CategorySort,
   DeleteResult,
+  DiscoverBrowseResponse,
+  DiscoverCategoryResponse,
   DownloadRequest,
   MediaItem,
   MediaType,
@@ -77,6 +80,34 @@ export const api = {
 
   getTrending(): Promise<TrendingResponse> {
     return apiFetch('/api/discover/trending');
+  },
+
+  getBrowse(type: MediaType | 'all'): Promise<DiscoverBrowseResponse> {
+    const params = new URLSearchParams({ type });
+    return apiFetch(`/api/discover/browse?${params.toString()}`);
+  },
+
+  getCategory(
+    categoryId: string,
+    type: MediaType,
+    sort: CategorySort,
+    page = 1
+  ): Promise<DiscoverCategoryResponse> {
+    const params = new URLSearchParams({
+      type,
+      sort,
+      page: String(page),
+    });
+    return apiFetch(
+      `/api/discover/category/${encodeURIComponent(categoryId)}?${params.toString()}`
+    );
+  },
+
+  resolveTvDetails(tmdbId: number, title?: string): Promise<{ item: MediaItem }> {
+    const params = new URLSearchParams();
+    if (title) params.set('title', title);
+    const qs = params.toString();
+    return apiFetch(`/api/discover/tv/${tmdbId}/details${qs ? `?${qs}` : ''}`);
   },
 
   search(query: string, type: MediaType | 'all'): Promise<{ results: MediaItem[] }> {

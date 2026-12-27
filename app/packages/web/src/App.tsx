@@ -88,14 +88,36 @@ export function App() {
       queryClient.invalidateQueries({ queryKey: ['library'] }),
       queryClient.invalidateQueries({ queryKey: ['search'] }),
       queryClient.invalidateQueries({ queryKey: ['trending'] }),
+      queryClient.invalidateQueries({ queryKey: ['browse'] }),
+      queryClient.invalidateQueries({ queryKey: ['category'] }),
       queryClient.invalidateQueries({ queryKey: ['queue'] }),
       queryClient.invalidateQueries({ queryKey: ['storage'] }),
     ]);
   }, [queryClient]);
 
   const handleDownloadClick = async (item: MediaItem) => {
-    // For TV shows, open season selector so user doesn't accidentally pull 10 seasons
+    // For TV shows, resolve full season metadata lazily if sourced from a TMDB shelf
     if (item.type === 'tv') {
+      if ((item.externalId === 0 || !item.seasons?.length) && item.tmdbId) {
+        setBusyId(item.id);
+        try {
+          const { item: resolved } = await api.resolveTvDetails(
+            item.tmdbId,
+            item.title
+          );
+          setSeasonModalItem(resolved);
+        } catch (err) {
+          showToast(
+            'error',
+            err instanceof Error
+              ? err.message
+              : 'Could not load seasons for this TV show'
+          );
+        } finally {
+          setBusyId(null);
+        }
+        return;
+      }
       setSeasonModalItem(item);
       return;
     }

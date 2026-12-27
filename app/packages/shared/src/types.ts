@@ -20,10 +20,12 @@ export interface SeasonInfo {
 }
 
 export interface MediaItem {
-  /** Stable key combining type + externalId, e.g. "movie:693134" or "tv:371980" */
+  /** Stable key combining type + externalId (or tmdbId for unresolved TV items) */
   id: string;
-  /** TMDB ID for movies, TVDB ID for TV shows */
+  /** TMDB ID for movies; TVDB ID for TV shows (0 when lazily resolved on demand) */
   externalId: number;
+  /** TMDB ID when sourced from TMDB discovery shelves */
+  tmdbId?: number;
   /** Radarr movie ID or Sonarr series ID when tracked in library */
   libraryId?: number;
   type: MediaType;
@@ -94,6 +96,39 @@ export interface TrendingResponse {
   enabled: boolean;
   movies: MediaItem[];
   tv: MediaItem[];
+}
+
+export interface DiscoverGenre {
+  id: string;
+  name: string;
+  movieGenreId?: number;
+  tvGenreId?: number;
+}
+
+export interface DiscoverShelf {
+  id: string;
+  categoryId: string;
+  title: string;
+  mediaType: MediaType;
+  items: MediaItem[];
+}
+
+export interface DiscoverBrowseResponse {
+  enabled: boolean;
+  genres: DiscoverGenre[];
+  shelves: DiscoverShelf[];
+}
+
+export type CategorySort = 'popular' | 'rating' | 'newest';
+
+export interface DiscoverCategoryResponse {
+  enabled: boolean;
+  categoryId: string;
+  title: string;
+  mediaType: MediaType;
+  page: number;
+  totalPages: number;
+  items: MediaItem[];
 }
 
 export const DownloadRequestSchema = z.object({

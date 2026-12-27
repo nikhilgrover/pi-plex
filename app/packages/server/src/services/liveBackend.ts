@@ -1,6 +1,10 @@
 import type {
   BulkDeleteResult,
+  CategorySort,
   DeleteResult,
+  DiscoverBrowseResponse,
+  DiscoverCategoryResponse,
+  DiscoverShelf,
   DownloadRequest,
   DownloadState,
   MediaItem,
@@ -27,6 +31,7 @@ import {
 } from '../clients/sonarr.js';
 import { JellyfinClient } from '../clients/jellyfin.js';
 import {
+  DISCOVER_GENRES,
   TmdbClient,
   tmdbBackdropUrl,
   tmdbPosterUrl,
@@ -423,6 +428,295 @@ export class LiveMediaBackend implements MediaBackend {
       movies,
       tv,
     };
+  }
+
+  private mapTmdbDiscoverMovie(
+    item: TmdbTrendingItem,
+    movieByTmdb: Map<number, RadarrMovie>,
+    radarrMap: Map<number, RadarrQueueRecord>
+  ): MediaItem {
+    const existing = movieByTmdb.get(item.id);
+    if (existing) {
+      return this.mapRadarrMovie(existing, radarrMap);
+    }
+    const year = item.release_date
+      ? Number.parseInt(item.release_date.slice(0, 4), 10)
+      : undefined;
+    return {
+      id: `movie:${item.id}`,
+      externalId: item.id,
+      tmdbId: item.id,
+      type: 'movie',
+      title: item.title ?? 'Untitled',
+      year: Number.isNaN(year) ? undefined : year,
+      overview: item.overview ?? '',
+      posterUrl: tmdbPosterUrl(item.poster_path),
+      backdropUrl: tmdbBackdropUrl(item.backdrop_path),
+      rating: item.vote_average
+        ? Math.round(item.vote_average * 10) / 10
+        : undefined,
+      genres: [],
+      state: 'available',
+      sizeOnDiskBytes: 0,
+    };
+  }
+
+  private mapTmdbDiscoverTv(
+    item: TmdbTrendingItem,
+    seriesByTitle: Map<string, SonarrSeries>,
+    sonarrMap: Map<number, SonarrQueueRecord[]>
+  ): MediaItem {
+    const title = item.name ?? item.title ?? 'Untitled';
+    const existing = seriesByTitle.get(title.toLowerCase());
+    if (existing) {
+      return { ...this.mapSonarrSeries(existing, sonarrMap), tmdbId: item.id };
+    }
+    const year = item.first_air_date
+      ? Number.parseInt(item.first_air_date.slice(0, 4), 10)
+      : undefined;
+    return {
+      id: `tv:tmdb:${item.id}`,
+      externalId: 0,
+      tmdbId: item.id,
+      type: 'tv',
+      title,
+      year: Number.isNaN(year) ? undefined : year,
+      overview: item.overview ?? '',
+      posterUrl: tmdbPosterUrl(item.poster_path),
+      backdropUrl: tmdbBackdropUrl(item.backdrop_path),
+      rating: item.vote_average
+        ? Math.round(item.vote_average * 10) / 10
+        : undefined,
+      genres: [],
+      state: 'available',
+      sizeOnDiskBytes: 0,
+    };
+  }
+
+  async getBrowse(type: MediaType | 'all'): Promise<DiscoverBrowseResponse> {
+    if (!this.tmdb.isConfigured) {
+      return { enabled: false, genres: DISCOVER_GENRES, shelves: [] };
+    }
+
+    const includeMovies = type === 'all' || type === 'movie';
+    const includeTv = type === 'all' || type === 'tv';
+
+    const [
+      { radarrMap, sonarrMap },
+      existingMovies,
+      existingSeries,
+      trendingMovies,
+      trendingTv,
+      newMovies,
+      popularTv,
+      topMovies,
+      topTv,
+    ] = await Promise.all([
+      this.safeQueues(),
+      includeMovies && this.radarr.isConfigured
+        ? this.radarr.getMovies().catch(() => [])
+        : Promise.resolve([]),
+      includeTv && this.sonarr.isConfigured
+        ? this.sonarr.getSeries().catch(() => [])
+        : Promise.resolve([]),
+      includeMovies
+        ? this.tmdb.getCollection('movie', 'trending').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+      includeTv
+        ? this.tmdb.getCollection('tv', 'trending').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+      includeMovies
+        ? this.tmdb.getCollection('movie', 'new_releases').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+      includeTv
+        ? this.tmdb.getCollection('tv', 'popular').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+      includeMovies
+        ? this.tmdb.getCollection('movie', 'top_rated').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+      includeTv
+        ? this.tmdb.getCollection('tv', 'top_rated').catch(() => ({ page: 1, totalPages: 1, results: [] }))
+        : Promise.resolve({ page: 1, totalPages: 1, results: [] }),
+    ]);
+
+    const movieByTmdb = new Map(existingMovies.map((m) => [m.tmdbId, m]));
+    const seriesByTitle = new Map(
+      existingSeries.map((s) => [s.title.toLowerCase(), s])
+    );
+
+    const shelves: DiscoverShelf[] = [];
+
+    const addMovieShelf = (
+      id: string,
+      categoryId: string,
+      title: string,
+      items: TmdbTrendingItem[]
+    ) => {
+      if (!includeMovies || items.length === 0) return;
+      shelves.push({
+        id,
+        categoryId,
+        title,
+        mediaType: 'movie',
+        items: items
+          .slice(0, 14)
+          .map((i) => this.mapTmdbDiscoverMovie(i, movieByTmdb, radarrMap)),
+      });
+    };
+
+    const addTvShelf = (
+      id: string,
+      categoryId: string,
+      title: string,
+      items: TmdbTrendingItem[]
+    ) => {
+      if (!includeTv || items.length === 0) return;
+      shelves.push({
+        id,
+        categoryId,
+        title,
+        mediaType: 'tv',
+        items: items
+          .slice(0, 14)
+          .map((i) => this.mapTmdbDiscoverTv(i, seriesByTitle, sonarrMap)),
+      });
+    };
+
+    addMovieShelf('trending-movies', 'trending', 'Trending Movies', trendingMovies.results);
+    addTvShelf('trending-tv', 'trending', 'Trending TV Shows', trendingTv.results);
+    addMovieShelf('new-movies', 'new_releases', 'New & In Theaters', newMovies.results);
+    addTvShelf('popular-tv', 'popular', 'Popular TV Shows', popularTv.results);
+    addMovieShelf('top-movies', 'top_rated', 'Top Rated Movies', topMovies.results);
+    addTvShelf('top-tv', 'top_rated', 'Top Rated TV Shows', topTv.results);
+
+    return {
+      enabled: true,
+      genres: DISCOVER_GENRES,
+      shelves,
+    };
+  }
+
+  async getCategory(
+    categoryId: string,
+    mediaType: MediaType,
+    sort: CategorySort,
+    page: number
+  ): Promise<DiscoverCategoryResponse> {
+    if (!this.tmdb.isConfigured) {
+      return {
+        enabled: false,
+        categoryId,
+        title: categoryId,
+        mediaType,
+        page: 1,
+        totalPages: 1,
+        items: [],
+      };
+    }
+
+    const collectionTitles: Record<string, string> = {
+      trending: mediaType === 'movie' ? 'Trending Movies' : 'Trending TV Shows',
+      new_releases: mediaType === 'movie' ? 'New & In Theaters' : 'Currently Airing TV',
+      popular: mediaType === 'movie' ? 'Popular Movies' : 'Popular TV Shows',
+      top_rated: mediaType === 'movie' ? 'Top Rated Movies' : 'Top Rated TV Shows',
+    };
+
+    const genre = DISCOVER_GENRES.find((g) => g.id === categoryId);
+    let title = collectionTitles[categoryId] ?? genre?.name ?? categoryId;
+
+    const [{ radarrMap, sonarrMap }, existingMovies, existingSeries, paged] =
+      await Promise.all([
+        this.safeQueues(),
+        mediaType === 'movie' && this.radarr.isConfigured
+          ? this.radarr.getMovies().catch(() => [])
+          : Promise.resolve([]),
+        mediaType === 'tv' && this.sonarr.isConfigured
+          ? this.sonarr.getSeries().catch(() => [])
+          : Promise.resolve([]),
+        categoryId in collectionTitles
+          ? this.tmdb
+              .getCollection(
+                mediaType,
+                categoryId as 'trending' | 'popular' | 'top_rated' | 'new_releases',
+                page
+              )
+              .catch(() => ({ page, totalPages: 1, results: [] }))
+          : (() => {
+              const genreId =
+                mediaType === 'movie' ? genre?.movieGenreId : genre?.tvGenreId;
+              if (!genreId) {
+                return Promise.resolve({ page: 1, totalPages: 1, results: [] });
+              }
+              title = `${genre!.name} ${mediaType === 'movie' ? 'Movies' : 'TV Shows'}`;
+              return this.tmdb
+                .discoverByGenre(mediaType, genreId, sort, page)
+                .catch(() => ({ page, totalPages: 1, results: [] }));
+            })(),
+      ]);
+
+    const movieByTmdb = new Map(existingMovies.map((m) => [m.tmdbId, m]));
+    const seriesByTitle = new Map(
+      existingSeries.map((s) => [s.title.toLowerCase(), s])
+    );
+
+    const items =
+      mediaType === 'movie'
+        ? paged.results.map((i) =>
+            this.mapTmdbDiscoverMovie(i, movieByTmdb, radarrMap)
+          )
+        : paged.results.map((i) =>
+            this.mapTmdbDiscoverTv(i, seriesByTitle, sonarrMap)
+          );
+
+    return {
+      enabled: true,
+      categoryId,
+      title,
+      mediaType,
+      page: paged.page,
+      totalPages: paged.totalPages,
+      items,
+    };
+  }
+
+  async resolveTvDetails(tmdbId: number, title?: string): Promise<MediaItem> {
+    if (!this.sonarr.isConfigured) {
+      throw new HttpError(503, 'Sonarr is not configured.');
+    }
+
+    const [{ sonarrMap }, existingSeries, tvdbId] = await Promise.all([
+      this.safeQueues(),
+      this.sonarr.getSeries().catch(() => []),
+      this.tmdb.getTvExternalTvdbId(tmdbId),
+    ]);
+
+    if (tvdbId) {
+      const existing = existingSeries.find((s) => s.tvdbId === tvdbId);
+      if (existing) {
+        return { ...this.mapSonarrSeries(existing, sonarrMap), tmdbId };
+      }
+      const lookedUp = await this.sonarr.lookupSeriesByTvdbId(tvdbId);
+      return { ...this.mapSonarrSeries(lookedUp, sonarrMap), tmdbId };
+    }
+
+    if (title) {
+      const results = await this.sonarr.lookupSeries(title);
+      const match =
+        results.find((s) => s.title.toLowerCase() === title.toLowerCase()) ??
+        results[0];
+      if (match) {
+        const existing = existingSeries.find((s) => s.tvdbId === match.tvdbId);
+        return {
+          ...this.mapSonarrSeries(existing ?? match, sonarrMap),
+          tmdbId,
+        };
+      }
+    }
+
+    throw new HttpError(
+      404,
+      `Could not match TV show (TMDB ${tmdbId}) in Sonarr.`
+    );
   }
 
   async getLibrary(
