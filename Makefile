@@ -2,7 +2,7 @@ PI_HOST ?= raspberrypi.local
 PI_USER ?= nikhil
 REMOTE_DIR ?= /home/$(PI_USER)/pi-plex
 
-.PHONY: help dev test build typecheck ssh sync bootstrap setup-drive deploy configure status report test-alerts setup-monitoring logs restart down shutdown fix-wifi
+.PHONY: help dev test build typecheck ssh sync bootstrap setup-drive deploy configure status report test-alerts setup-monitoring logs restart down shutdown fix-wifi add-wifi
 
 help:
 	@echo "🎬 pi-plex — Raspberry Pi 4 Plex Server & Media Manager"
@@ -29,6 +29,7 @@ help:
 	@echo "  make down         - Stop pi-plex containers (keeps config & media intact)"
 	@echo "  make shutdown     - Safely power off the Pi before unplugging power/drive"
 	@echo "  make fix-wifi     - Disable Pi Wi-Fi power-save and renew IPv4 DHCP lease"
+	@echo "  make add-wifi     - Pre-save a new Wi-Fi network without disconnecting current Wi-Fi"
 
 dev:
 	cd app && MOCK_MODE=true npm run dev
@@ -102,3 +103,7 @@ shutdown:
 fix-wifi: sync
 	@echo "📶 Hardening Wi-Fi & renewing IPv4 lease on $(PI_HOST)..."
 	ssh -t $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && chmod +x scripts/fix-wifi.sh && ./scripts/fix-wifi.sh"
+
+add-wifi: sync
+	@echo "📶 Pre-saving a new Wi-Fi profile on $(PI_HOST)..."
+	ssh -t $(PI_USER)@$(PI_HOST) "cd $(REMOTE_DIR) && chmod +x scripts/add-wifi.sh && ./scripts/add-wifi.sh"
