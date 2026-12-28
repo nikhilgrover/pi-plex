@@ -49,6 +49,16 @@ export interface RadarrQualityProfile {
   name: string;
 }
 
+export interface ArrRelease {
+  guid?: string;
+  title?: string;
+  approved?: boolean;
+  rejected?: boolean;
+  rejections?: string[];
+  seeders?: number;
+  size?: number;
+}
+
 export class RadarrClient {
   private readonly baseUrl: string;
 
@@ -129,7 +139,11 @@ export class RadarrClient {
     );
   }
 
-  async addMovie(tmdbId: number): Promise<RadarrMovie> {
+  async addMovie(
+    tmdbId: number,
+    options: { searchForMovie?: boolean } = {}
+  ): Promise<RadarrMovie> {
+    const { searchForMovie = true } = options;
     const [movie, rootFolders, qualityProfiles] = await Promise.all([
       this.lookupMovieByTmdbId(tmdbId),
       this.getRootFolders(),
@@ -163,8 +177,26 @@ export class RadarrClient {
         rootFolderPath: rootFolder.path,
         monitored: true,
         addOptions: {
-          searchForMovie: true,
+          searchForMovie,
         },
+      }),
+    });
+  }
+
+  async getReleases(movieId: number): Promise<ArrRelease[]> {
+    return fetchJson<ArrRelease[]>(
+      `${this.baseUrl}/api/v3/release?movieId=${movieId}`,
+      { headers: this.headers(), timeoutMs: 25_000 }
+    );
+  }
+
+  async triggerMovieSearch(movieId: number): Promise<void> {
+    await fetchJson<unknown>(`${this.baseUrl}/api/v3/command`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        name: 'MoviesSearch',
+        movieIds: [movieId],
       }),
     });
   }

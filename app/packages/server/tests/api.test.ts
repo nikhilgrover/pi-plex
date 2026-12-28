@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { SonarrClient } from '../src/clients/sonarr.js';
 import { LiveMediaBackend } from '../src/services/liveBackend.js';
+import { DownloadRejectedError } from '../src/services/rejections.js';
 import { getDiskStorageInfo } from '../src/services/storageService.js';
 
 describe('pi-plex API (Mock Mode)', () => {
@@ -440,5 +441,108 @@ describe('SonarrClient.addSeries selective season monitoring', () => {
     expect(queue[0]?.title).toBe('Sample.Show.S03.1080p');
     expect(queue[0]?.subtitle).toBe('3 episodes');
     expect(queue[0]?.progressPercent).toBe(50);
+  });
+
+  it('auto-cleans and surfaces grouped rejection reasons when Radarr rejects all releases', async () => {
+    let deletedMovieId: number | null = null;
+    let triggeredSearch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.includes(':7878/api/v3/queue')) {
+          return new Response(JSON.stringify({ records: [] }), { status: 200 });
+        }
+        if (url.endsWith(':7878/api/v3/movie') && method === 'GET') {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        if (url.includes(':7878/api/v3/movie/lookup/tmdb')) {
+          return new Response(
+            JSON.stringify({ tmdbId: 999, title: 'Unreleased Movie' }),
+            { status: 200 }
+          );
+        }
+        if (url.includes(':7878/api/v3/rootfolder')) {
+          return new Response(
+            JSON.stringify([{ id: 1, path: '/data/library/movies' }]),
+            { status: 200 }
+          );
+        }
+        if (url.includes(':7878/api/v3/qualityprofile')) {
+          return new Response(
+            JSON.stringify([{ id: 4, name: 'HD-1080p' }]),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith(':7878/api/v3/movie') && method === 'POST') {
+          return new Response(
+            JSON.stringify({ id: 55, tmdbId: 999, title: 'Unreleased Movie' }),
+            { status: 201 }
+          );
+        }
+        if (url.includes(':7878/api/v3/release?movieId=55')) {
+          return new Response(
+            JSON.stringify([
+              {
+                title: 'Release 1',
+                approved: false,
+                rejected: true,
+                rejections: ['CAM is not wanted in profile'],
+              },
+              {
+                title: 'Release 2',
+                approved: false,
+                rejected: true,
+                rejections: [
+                  'CAM is not wanted in profile',
+                  'Not enough seeders: 1 < 5',
+                ],
+              },
+            ]),
+            { status: 200 }
+          );
+        }
+        if (url.includes(':7878/api/v3/movie/55?') && method === 'DELETE') {
+          deletedMovieId = 55;
+          return new Response(null, { status: 200 });
+        }
+        if (url.includes(':7878/api/v3/command') && method === 'POST') {
+          triggeredSearch = true;
+          return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      })
+    );
+
+    const backend = new LiveMediaBackend(
+      loadConfig({
+        NODE_ENV: 'test',
+        MOCK_MODE: 'false',
+        RADARR_URL: 'http://radarr:7878',
+        RADARR_API_KEY: 'r-key',
+      })
+    );
+
+    let caught: unknown;
+    try {
+      await backend.requestDownload({ type: 'movie', externalId: 999 });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(DownloadRejectedError);
+    const rejErr = caught as DownloadRejectedError;
+    expect(rejErr.statusCode).toBe(422);
+    expect(rejErr.rejection.cleanedUp).toBe(true);
+    expect(rejErr.rejection.releaseCount).toBe(2);
+    expect(rejErr.rejection.approvedCount).toBe(0);
+    expect(rejErr.rejection.reasons[0]).toEqual({
+      reason: 'CAM is not wanted in profile',
+      count: 2,
+    });
+    expect(deletedMovieId).toBe(55);
+    expect(triggeredSearch).toBe(false);
   });
 });

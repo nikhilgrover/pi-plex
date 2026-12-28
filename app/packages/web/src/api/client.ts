@@ -8,6 +8,7 @@ import type {
   MediaItem,
   MediaType,
   QueueItem,
+  ReleaseRejectionSummary,
   StorageInfo,
   SystemStatus,
   TrendingResponse,
@@ -18,7 +19,8 @@ export type LibrarySort = 'size_desc' | 'recent' | 'title';
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
-    message: string
+    message: string,
+    public readonly rejection?: ReleaseRejectionSummary
   ) {
     super(message);
     this.name = 'ApiError';
@@ -48,7 +50,11 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
       typeof data === 'object' && data !== null && 'error' in data
         ? String((data as { error: unknown }).error)
         : `Request failed (${res.status})`;
-    throw new ApiError(res.status, message);
+    const rejection =
+      typeof data === 'object' && data !== null && 'rejection' in data
+        ? ((data as { rejection: ReleaseRejectionSummary }).rejection ?? undefined)
+        : undefined;
+    throw new ApiError(res.status, message, rejection);
   }
 
   return data as T;
@@ -128,6 +134,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  getItemRejections(
+    type: MediaType,
+    libraryId: number
+  ): Promise<{ rejection: ReleaseRejectionSummary }> {
+    return apiFetch(`/api/library/${type}/${libraryId}/rejections`);
   },
 
   deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult> {

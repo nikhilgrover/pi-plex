@@ -10,6 +10,7 @@ import type {
   MediaItem,
   MediaType,
   QueueItem,
+  ReleaseRejectionSummary,
   SeasonInfo,
   ServiceHealth,
   StorageInfo,
@@ -39,6 +40,11 @@ import {
 } from '../clients/tmdb.js';
 import { getDiskStorageInfo } from './storageService.js';
 import type { LibrarySort, MediaBackend } from './backend.js';
+import {
+  DownloadRejectedError,
+  formatRejectionMessage,
+  summarizeReleases,
+} from './rejections.js';
 
 function pickImage(
   images: RadarrImage[] | undefined,
@@ -757,10 +763,61 @@ export class LiveMediaBackend implements MediaBackend {
       const existing = (await this.radarr.getMovies()).find(
         (m) => m.tmdbId === request.externalId
       );
-      if (existing) {
+      if (existing?.id) {
+        if (existing.hasFile) {
+          return this.mapRadarrMovie(existing, radarrMap);
+        }
+        // Re-check releases on an already-queued movie
+        const releases = await this.radarr.getReleases(existing.id);
+        const summary = summarizeReleases(releases, {
+          title: existing.title,
+          mediaType: 'movie',
+          externalId: existing.tmdbId,
+          cleanedUp: false,
+        });
+        if (summary.approvedCount > 0) {
+          await this.radarr.triggerMovieSearch(existing.id);
+          return this.mapRadarrMovie(existing, radarrMap);
+        }
+        if (!request.monitorIfUnavailable) {
+          throw new DownloadRejectedError(
+            formatRejectionMessage(summary),
+            summary
+          );
+        }
         return this.mapRadarrMovie(existing, radarrMap);
       }
-      const added = await this.radarr.addMovie(request.externalId);
+
+      // Add without auto-searching first so we can verify releases & auto-clean if all rejected
+      const added = await this.radarr.addMovie(request.externalId, {
+        searchForMovie: false,
+      });
+      if (!added.id) {
+        return this.mapRadarrMovie(added, radarrMap);
+      }
+
+      if (request.monitorIfUnavailable) {
+        await this.radarr.triggerMovieSearch(added.id).catch(() => {});
+        return this.mapRadarrMovie(added, radarrMap);
+      }
+
+      const releases = await this.radarr.getReleases(added.id);
+      const summary = summarizeReleases(releases, {
+        title: added.title,
+        mediaType: 'movie',
+        externalId: added.tmdbId,
+        cleanedUp: true,
+      });
+
+      if (summary.approvedCount === 0) {
+        await this.radarr.deleteMovie(added.id).catch(() => {});
+        throw new DownloadRejectedError(
+          formatRejectionMessage(summary),
+          summary
+        );
+      }
+
+      await this.radarr.triggerMovieSearch(added.id);
       return this.mapRadarrMovie(added, radarrMap);
     }
 
@@ -775,21 +832,120 @@ export class LiveMediaBackend implements MediaBackend {
       (s) => s.tvdbId === request.externalId
     );
     if (existing?.id) {
-      if (request.seasons && request.seasons.length > 0) {
-        const updated = await this.sonarr.monitorAndSearchSeasons(
-          existing.id,
-          request.seasons
-        );
+      const targetSeasons =
+        request.seasons && request.seasons.length > 0 ? request.seasons : [];
+
+      if (request.monitorIfUnavailable) {
+        const updated =
+          targetSeasons.length > 0
+            ? await this.sonarr.monitorAndSearchSeasons(
+                existing.id,
+                targetSeasons
+              )
+            : existing;
         return this.mapSonarrSeries(updated, sonarrMap);
       }
+
+      if (targetSeasons.length > 0) {
+        await this.sonarr.monitorAndSearchSeasons(existing.id, targetSeasons, {
+          search: false,
+        });
+        const releases = await this.sonarr.getReleases(
+          existing.id,
+          targetSeasons[0]
+        );
+        const summary = summarizeReleases(releases, {
+          title: existing.title,
+          mediaType: 'tv',
+          externalId: existing.tvdbId,
+          seasons: targetSeasons,
+          cleanedUp: true,
+        });
+
+        if (summary.approvedCount === 0) {
+          await this.sonarr
+            .unmonitorSeasons(existing.id, targetSeasons)
+            .catch(() => {});
+          throw new DownloadRejectedError(
+            formatRejectionMessage(summary),
+            summary
+          );
+        }
+
+        await this.sonarr.triggerSeasonSearches(existing.id, targetSeasons);
+        const refreshed = await this.sonarr.getSeriesById(existing.id);
+        return this.mapSonarrSeries(refreshed, sonarrMap);
+      }
+
       return this.mapSonarrSeries(existing, sonarrMap);
     }
 
     const added = await this.sonarr.addSeries(
       request.externalId,
-      request.seasons
+      request.seasons,
+      { searchForMissingEpisodes: Boolean(request.monitorIfUnavailable) }
     );
+    if (!added.id || request.monitorIfUnavailable) {
+      return this.mapSonarrSeries(added, sonarrMap);
+    }
+
+    await this.sonarr.waitForEpisodes(added.id);
+    const targetSeasons =
+      request.seasons && request.seasons.length > 0
+        ? request.seasons
+        : (added.seasons ?? [])
+            .filter((s) => s.seasonNumber > 0)
+            .map((s) => s.seasonNumber);
+
+    const checkSeason = targetSeasons[0];
+    const releases = await this.sonarr.getReleases(added.id, checkSeason);
+    const summary = summarizeReleases(releases, {
+      title: added.title,
+      mediaType: 'tv',
+      externalId: added.tvdbId,
+      seasons: request.seasons,
+      cleanedUp: true,
+    });
+
+    if (summary.approvedCount === 0) {
+      await this.sonarr.deleteSeries(added.id).catch(() => {});
+      throw new DownloadRejectedError(
+        formatRejectionMessage(summary),
+        summary
+      );
+    }
+
+    await this.sonarr.triggerSeasonSearches(added.id, targetSeasons);
     return this.mapSonarrSeries(added, sonarrMap);
+  }
+
+  async getItemRejections(
+    type: MediaType,
+    libraryId: number
+  ): Promise<ReleaseRejectionSummary> {
+    if (type === 'movie') {
+      const movie = await this.radarr.getMovie(libraryId);
+      const releases = await this.radarr.getReleases(libraryId);
+      return summarizeReleases(releases, {
+        title: movie.title,
+        mediaType: 'movie',
+        externalId: movie.tmdbId,
+        cleanedUp: false,
+      });
+    }
+
+    const series = await this.sonarr.getSeriesById(libraryId);
+    const monitoredSeason = (series.seasons ?? []).find(
+      (s) => s.seasonNumber > 0 && s.monitored
+    )?.seasonNumber;
+    const releases = await this.sonarr.getReleases(libraryId, monitoredSeason);
+    return summarizeReleases(releases, {
+      title: series.title,
+      mediaType: 'tv',
+      externalId: series.tvdbId,
+      seasons: monitoredSeason !== undefined ? [monitoredSeason] : undefined,
+      cleanedUp: false,
+    });
   }
 
   async deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult> {

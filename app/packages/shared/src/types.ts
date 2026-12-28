@@ -136,8 +136,27 @@ export const DownloadRequestSchema = z.object({
   externalId: z.number().int().positive(),
   title: z.string().min(1).optional(),
   seasons: z.array(z.number().int().min(0)).optional(),
+  /** If true, keep tracking in Radarr/Sonarr even when no approved release exists yet */
+  monitorIfUnavailable: z.boolean().optional(),
 });
 export type DownloadRequest = z.infer<typeof DownloadRequestSchema>;
+
+export interface RejectionReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface ReleaseRejectionSummary {
+  title: string;
+  mediaType: MediaType;
+  externalId: number;
+  seasons?: number[];
+  releaseCount: number;
+  approvedCount: number;
+  reasons: RejectionReasonCount[];
+  /** True when the backend auto-cleaned the item so nothing remains stuck in queued */
+  cleanedUp: boolean;
+}
 
 export const BulkDeleteRequestSchema = z.object({
   items: z

@@ -8,6 +8,7 @@ import type {
   MediaItem,
   MediaType,
   QueueItem,
+  ReleaseRejectionSummary,
   StorageInfo,
   SystemStatus,
   TrendingResponse,
@@ -28,6 +29,10 @@ export interface MediaBackend {
   resolveTvDetails(tmdbId: number, title?: string): Promise<MediaItem>;
   getLibrary(type: MediaType | 'all', sort: LibrarySort): Promise<MediaItem[]>;
   requestDownload(request: DownloadRequest): Promise<MediaItem>;
+  getItemRejections(
+    type: MediaType,
+    libraryId: number
+  ): Promise<ReleaseRejectionSummary>;
   deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult>;
   deleteSeason(seriesId: number, seasonNumber: number): Promise<DeleteResult>;
   bulkDelete(

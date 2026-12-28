@@ -1,4 +1,5 @@
 import { fetchJson } from './http.js';
+import type { ArrRelease } from './radarr.js';
 
 export interface SonarrImage {
   coverType: string;
@@ -166,8 +167,10 @@ export class SonarrClient {
 
   async addSeries(
     tvdbId: number,
-    selectedSeasons?: number[]
+    selectedSeasons?: number[],
+    options: { searchForMissingEpisodes?: boolean } = {}
   ): Promise<SonarrSeries> {
+    const { searchForMissingEpisodes = true } = options;
     const [series, rootFolders, qualityProfiles] = await Promise.all([
       this.lookupSeriesByTvdbId(tvdbId),
       this.getRootFolders(),
@@ -215,17 +218,94 @@ export class SonarrClient {
           // Omit `monitor` when selecting specific seasons so Sonarr v4
           // honors per-season `monitored` flags instead of overriding to `none`.
           ...(selectedSet ? {} : { monitor: 'all' }),
-          searchForMissingEpisodes: true,
+          searchForMissingEpisodes,
           searchForCutoffUnmetEpisodes: false,
         },
       }),
     });
   }
 
-  async monitorAndSearchSeasons(
+  async waitForEpisodes(seriesId: number, timeoutMs = 6000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const eps = await this.getEpisodes(seriesId);
+        if (eps.length > 0) return;
+      } catch {
+        // retry until deadline
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  async getReleases(
+    seriesId: number,
+    seasonNumber?: number
+  ): Promise<ArrRelease[]> {
+    const seasonParam =
+      seasonNumber !== undefined ? `&seasonNumber=${seasonNumber}` : '';
+    return fetchJson<ArrRelease[]>(
+      `${this.baseUrl}/api/v3/release?seriesId=${seriesId}${seasonParam}`,
+      { headers: this.headers(), timeoutMs: 25_000 }
+    );
+  }
+
+  async triggerSeasonSearches(
     seriesId: number,
     seasonNumbers: number[]
+  ): Promise<void> {
+    if (seasonNumbers.length === 0) {
+      await fetchJson<unknown>(`${this.baseUrl}/api/v3/command`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ name: 'SeriesSearch', seriesId }),
+      });
+      return;
+    }
+    for (const seasonNumber of seasonNumbers) {
+      await fetchJson<unknown>(`${this.baseUrl}/api/v3/command`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          name: 'SeasonSearch',
+          seriesId,
+          seasonNumber,
+        }),
+      });
+    }
+  }
+
+  async unmonitorSeasons(
+    seriesId: number,
+    seasonNumbers: number[]
+  ): Promise<void> {
+    const dropSet = new Set(seasonNumbers);
+    const [series, episodes] = await Promise.all([
+      this.getSeriesById(seriesId),
+      this.getEpisodes(seriesId),
+    ]);
+    const epIds = episodes
+      .filter((e) => dropSet.has(e.seasonNumber))
+      .map((e) => e.id);
+    if (epIds.length > 0) {
+      await this.setEpisodesMonitored(epIds, false);
+    }
+    const updatedSeasons = (series.seasons ?? []).map((s) =>
+      dropSet.has(s.seasonNumber) ? { ...s, monitored: false } : s
+    );
+    await fetchJson<SonarrSeries>(`${this.baseUrl}/api/v3/series/${seriesId}`, {
+      method: 'PUT',
+      headers: this.headers(),
+      body: JSON.stringify({ ...series, seasons: updatedSeasons }),
+    });
+  }
+
+  async monitorAndSearchSeasons(
+    seriesId: number,
+    seasonNumbers: number[],
+    options: { search?: boolean } = {}
   ): Promise<SonarrSeries> {
+    const { search = true } = options;
     const existing = await this.getSeriesById(seriesId);
     const addSet = new Set(seasonNumbers);
 
@@ -247,7 +327,7 @@ export class SonarrClient {
       }
     );
 
-    // Ensure individual episodes in those seasons are monitored and searched
+    // Ensure individual episodes in those seasons are monitored
     const episodes = await this.getEpisodes(seriesId);
     const targetEpisodeIds = episodes
       .filter((e) => addSet.has(e.seasonNumber))
@@ -257,16 +337,8 @@ export class SonarrClient {
       await this.setEpisodesMonitored(targetEpisodeIds, true);
     }
 
-    for (const seasonNumber of seasonNumbers) {
-      await fetchJson<unknown>(`${this.baseUrl}/api/v3/command`, {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          name: 'SeasonSearch',
-          seriesId,
-          seasonNumber,
-        }),
-      });
+    if (search) {
+      await this.triggerSeasonSearches(seriesId, seasonNumbers);
     }
 
     return updated;

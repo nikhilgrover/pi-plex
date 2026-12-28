@@ -9,6 +9,7 @@ import type {
   MediaItem,
   MediaType,
   QueueItem,
+  ReleaseRejectionSummary,
   SeasonInfo,
   StorageInfo,
   SystemStatus,
@@ -610,6 +611,30 @@ export class MockMediaBackend implements MediaBackend {
     });
 
     return structuredClone(item);
+  }
+
+  async getItemRejections(
+    type: MediaType,
+    libraryId: number
+  ): Promise<ReleaseRejectionSummary> {
+    const item = Array.from(this.library.values()).find(
+      (i) => i.type === type && i.libraryId === libraryId
+    );
+    if (!item) {
+      throw new HttpError(404, `Item ${type}/${libraryId} not found`);
+    }
+    return {
+      title: item.title,
+      mediaType: item.type,
+      externalId: item.externalId,
+      releaseCount: 4,
+      approvedCount: 0,
+      reasons: [
+        { reason: 'CAM is not wanted in profile', count: 3 },
+        { reason: 'Not enough seeders: 1 < 5', count: 1 },
+      ],
+      cleanedUp: false,
+    };
   }
 
   async deleteItem(type: MediaType, libraryId: number): Promise<DeleteResult> {

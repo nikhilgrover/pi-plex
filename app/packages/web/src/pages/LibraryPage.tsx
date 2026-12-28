@@ -10,6 +10,7 @@ import {
   Loader2,
   Layers,
   HardDrive,
+  AlertCircle,
 } from 'lucide-react';
 import { formatBytes, type MediaItem, type MediaType } from '@pi-plex/shared';
 import { api, type LibrarySort } from '../api/client';
@@ -17,19 +18,23 @@ import { resolveWatchUrl } from '../utils/watchUrl';
 
 interface LibraryPageProps {
   sort: LibrarySort;
+  busyId: string | null;
   onSortChange: (sort: LibrarySort) => void;
   onRemove: (item: MediaItem) => void;
   onBulkRemove: (items: MediaItem[]) => void;
   onManageSeasons: (item: MediaItem) => void;
+  onInspectQueued: (item: MediaItem) => void;
   onGoToDiscover: () => void;
 }
 
 export function LibraryPage({
   sort,
+  busyId,
   onSortChange,
   onRemove,
   onBulkRemove,
   onManageSeasons,
+  onInspectQueued,
   onGoToDiscover,
 }: LibraryPageProps) {
   const [typeFilter, setTypeFilter] = useState<MediaType | 'all'>('all');
@@ -247,6 +252,22 @@ export function LibraryPage({
                 {/* Row Actions */}
                 {!selectMode && (
                   <div className="flex shrink-0 items-center gap-2">
+                    {item.state === 'queued' && item.libraryId && (
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        onClick={() => onInspectQueued(item)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-60"
+                      >
+                        {busyId === item.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <AlertCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>Why queued?</span>
+                      </button>
+                    )}
+
                     {item.state === 'downloaded' &&
                       resolveWatchUrl(item.watchUrl) && (
                         <a

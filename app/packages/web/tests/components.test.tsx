@@ -6,6 +6,7 @@ import { StorageBar } from '../src/components/StorageBar';
 import { MediaCard } from '../src/components/MediaCard';
 import { SeasonPickerModal } from '../src/components/SeasonPickerModal';
 import { DeleteConfirmModal } from '../src/components/DeleteConfirmModal';
+import { RejectionModal } from '../src/components/RejectionModal';
 
 const GB = 1024 * 1024 * 1024;
 
@@ -189,5 +190,42 @@ describe('DeleteConfirmModal', () => {
       screen.getByRole('button', { name: /remove & free space/i })
     );
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RejectionModal', () => {
+  it('displays grouped rejection reasons, auto-cleanup badge, and monitor option', async () => {
+    const user = userEvent.setup();
+    const onMonitor = vi.fn();
+
+    render(
+      <RejectionModal
+        rejection={{
+          title: 'Avengers: Doomsday',
+          mediaType: 'movie',
+          externalId: 1003596,
+          releaseCount: 7,
+          approvedCount: 0,
+          reasons: [
+            { reason: 'CAM is not wanted in profile', count: 5 },
+            { reason: 'Not enough seeders: 1 < 5', count: 2 },
+          ],
+          cleanedUp: true,
+        }}
+        onClose={vi.fn()}
+        onMonitorAnyway={onMonitor}
+      />
+    );
+
+    expect(
+      screen.getByText(/CAM is not wanted in profile/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText('5×')).toBeInTheDocument();
+    expect(screen.getByText(/auto-cleaned/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: /monitor for future release/i })
+    );
+    expect(onMonitor).toHaveBeenCalledTimes(1);
   });
 });

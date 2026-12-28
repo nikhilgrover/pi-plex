@@ -10,11 +10,17 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { formatBytes, type MediaItem, type QueueItem } from '@pi-plex/shared';
-import { api, type LibrarySort } from './api/client';
+import {
+  formatBytes,
+  type MediaItem,
+  type QueueItem,
+  type ReleaseRejectionSummary,
+} from '@pi-plex/shared';
+import { ApiError, api, type LibrarySort } from './api/client';
 import { StorageBar } from './components/StorageBar';
 import { SeasonPickerModal } from './components/SeasonPickerModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { RejectionModal } from './components/RejectionModal';
 import { StatusModal } from './components/StatusModal';
 import { PasscodeGate } from './components/PasscodeGate';
 import { DiscoverPage } from './pages/DiscoverPage';
@@ -36,6 +42,11 @@ export function App() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [seasonModalItem, setSeasonModalItem] = useState<MediaItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MediaItem | null>(null);
+  const [rejectionState, setRejectionState] = useState<{
+    summary: ReleaseRejectionSummary;
+    queuedItem?: MediaItem;
+  } | null>(null);
+  const [rejectionBusy, setRejectionBusy] = useState(false);
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<MediaItem[] | null>(
     null
   );
@@ -132,10 +143,15 @@ export function App() {
       await invalidateMedia();
       showToast('success', `Started downloading "${item.title}" to your Pi`);
     } catch (err) {
-      showToast(
-        'error',
-        err instanceof Error ? err.message : 'Failed to start download'
-      );
+      if (err instanceof ApiError && err.rejection) {
+        await invalidateMedia();
+        setRejectionState({ summary: err.rejection });
+      } else {
+        showToast(
+          'error',
+          err instanceof Error ? err.message : 'Failed to start download'
+        );
+      }
     } finally {
       setBusyId(null);
     }
@@ -157,12 +173,84 @@ export function App() {
         `Queued "${item.title}" (${seasons.length > 0 ? `Season ${seasons.join(', ')}` : 'All Seasons'})`
       );
     } catch (err) {
+      if (err instanceof ApiError && err.rejection) {
+        setSeasonModalItem(null);
+        await invalidateMedia();
+        setRejectionState({ summary: err.rejection });
+      } else {
+        showToast(
+          'error',
+          err instanceof Error ? err.message : 'Failed to queue TV download'
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleInspectQueued = async (item: MediaItem) => {
+    if (!item.libraryId) return;
+    setBusyId(item.id);
+    try {
+      const { rejection } = await api.getItemRejections(
+        item.type,
+        item.libraryId
+      );
+      setRejectionState({ summary: rejection, queuedItem: item });
+    } catch (err) {
       showToast(
         'error',
-        err instanceof Error ? err.message : 'Failed to queue TV download'
+        err instanceof Error ? err.message : 'Failed to inspect releases'
       );
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleMonitorAnyway = async () => {
+    if (!rejectionState) return;
+    const { summary } = rejectionState;
+    setRejectionBusy(true);
+    try {
+      await api.requestDownload({
+        type: summary.mediaType,
+        externalId: summary.externalId,
+        title: summary.title,
+        seasons: summary.seasons,
+        monitorIfUnavailable: true,
+      });
+      setRejectionState(null);
+      await invalidateMedia();
+      showToast(
+        'success',
+        `Now monitoring "${summary.title}" for a future 1080p release`
+      );
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to enable monitoring'
+      );
+    } finally {
+      setRejectionBusy(false);
+    }
+  };
+
+  const handleRemoveFromRejectionModal = async () => {
+    const queuedItem = rejectionState?.queuedItem;
+    if (!queuedItem?.libraryId) return;
+    setRejectionBusy(true);
+    try {
+      await api.deleteItem(queuedItem.type, queuedItem.libraryId);
+      setRejectionState(null);
+      await invalidateMedia();
+      showToast('success', `Removed "${queuedItem.title}" from queue`);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to remove item'
+      );
+    } finally {
+      setRejectionBusy(false);
     }
   };
 
@@ -399,10 +487,12 @@ export function App() {
         {tab === 'library' && (
           <LibraryPage
             sort={librarySort}
+            busyId={busyId}
             onSortChange={setLibrarySort}
             onRemove={setDeleteTarget}
             onBulkRemove={setBulkDeleteTargets}
             onManageSeasons={setSeasonModalItem}
+            onInspectQueued={handleInspectQueued}
             onGoToDiscover={() => setTab('discover')}
           />
         )}
@@ -478,6 +568,20 @@ export function App() {
           isBusy={deleteBusy}
           onCancel={() => setBulkDeleteTargets(null)}
           onConfirm={handleConfirmBulkDelete}
+        />
+      )}
+
+      {rejectionState && (
+        <RejectionModal
+          rejection={rejectionState.summary}
+          isBusy={rejectionBusy}
+          onClose={() => setRejectionState(null)}
+          onMonitorAnyway={
+            rejectionState.summary.cleanedUp ? handleMonitorAnyway : undefined
+          }
+          onRemoveQueued={
+            rejectionState.queuedItem ? handleRemoveFromRejectionModal : undefined
+          }
         />
       )}
 

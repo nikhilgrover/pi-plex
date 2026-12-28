@@ -7,6 +7,7 @@ import {
 import { z } from 'zod';
 import { HttpError } from '../clients/http.js';
 import type { LibrarySort, MediaBackend } from '../services/backend.js';
+import { DownloadRejectedError } from '../services/rejections.js';
 
 const SearchQuerySchema = z.object({
   q: z.string().default(''),
@@ -106,6 +107,12 @@ export async function registerMediaRoutes(
     return reply.status(201).send({ item });
   });
 
+  app.get('/api/library/:type/:id/rejections', async (request) => {
+    const params = DeleteParamsSchema.parse(request.params);
+    const rejection = await backend.getItemRejections(params.type, params.id);
+    return { rejection };
+  });
+
   app.delete('/api/library/:type/:id', async (request) => {
     const params = DeleteParamsSchema.parse(request.params);
     return backend.deleteItem(params.type, params.id);
@@ -145,6 +152,12 @@ export async function registerMediaRoutes(
       return reply.status(400).send({
         error: 'Invalid request parameters',
         details: err.flatten(),
+      });
+    }
+    if (err instanceof DownloadRejectedError) {
+      return reply.status(err.statusCode).send({
+        error: err.message,
+        rejection: err.rejection,
       });
     }
     if (err instanceof HttpError) {
