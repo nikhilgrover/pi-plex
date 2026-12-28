@@ -36,6 +36,7 @@ export interface RadarrQueueRecord {
   status: string;
   trackedDownloadStatus?: string;
   statusMessages?: Array<{ title?: string; messages?: string[] }>;
+  errorMessage?: string;
 }
 
 export interface RadarrRootFolder {

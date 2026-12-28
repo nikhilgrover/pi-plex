@@ -1070,7 +1070,8 @@ export class LiveMediaBackend implements MediaBackend {
           sizeLeftBytes: r.sizeleft ?? 0,
           eta: r.timeleft,
           status: r.status,
-          statusMessage: r.statusMessages?.[0]?.messages?.[0],
+          statusMessage:
+            r.statusMessages?.[0]?.messages?.[0] || r.errorMessage || undefined,
         })
       ),
       ...Array.from(groupedSonarr.values()).map(
@@ -1086,7 +1087,8 @@ export class LiveMediaBackend implements MediaBackend {
           sizeLeftBytes: s.sizeleft ?? 0,
           eta: s.timeleft,
           status: s.status,
-          statusMessage: s.statusMessages?.[0]?.messages?.[0],
+          statusMessage:
+            s.statusMessages?.[0]?.messages?.[0] || s.errorMessage || undefined,
         })
       ),
     ];

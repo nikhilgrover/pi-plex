@@ -395,6 +395,7 @@ describe('SonarrClient.addSeries selective season monitoring', () => {
                   sizeleft: 4_000_000_000,
                   timeleft: '00:20:00',
                   status: 'downloading',
+                  errorMessage: 'qBittorrent is downloading metadata',
                 },
                 {
                   id: 102,
@@ -405,6 +406,7 @@ describe('SonarrClient.addSeries selective season monitoring', () => {
                   sizeleft: 4_000_000_000,
                   timeleft: '00:20:00',
                   status: 'downloading',
+                  errorMessage: 'qBittorrent is downloading metadata',
                 },
                 {
                   id: 103,
@@ -415,6 +417,7 @@ describe('SonarrClient.addSeries selective season monitoring', () => {
                   sizeleft: 4_000_000_000,
                   timeleft: '00:20:00',
                   status: 'downloading',
+                  errorMessage: 'qBittorrent is downloading metadata',
                 },
               ],
             }),
@@ -441,6 +444,9 @@ describe('SonarrClient.addSeries selective season monitoring', () => {
     expect(queue[0]?.title).toBe('Sample.Show.S03.1080p');
     expect(queue[0]?.subtitle).toBe('3 episodes');
     expect(queue[0]?.progressPercent).toBe(50);
+    expect(queue[0]?.statusMessage).toBe(
+      'qBittorrent is downloading metadata'
+    );
   });
 
   it('auto-cleans and surfaces grouped rejection reasons when Radarr rejects all releases', async () => {
